@@ -9,7 +9,7 @@ CONFIG = Path(os.environ.get("APPDATA", str(Path.home()/".config"))) / "gnss-eph
 @dataclass
 class Settings:
     directory: str = str(Path.home() / "GNSS" / "Ephemeris")
-    url: str = ""
+    url: str = "https://igs.bkg.bund.de/root_ftp/IGS/BRDC/"
     interval: int = 30
     verify: bool = True
     automatic: bool = True
