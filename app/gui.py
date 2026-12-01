@@ -46,6 +46,11 @@ class Window(QWidget):
         form.addRow(browse)
         form.addRow("同步周期（分钟）", self.interval)
         form.addRow("验证 SSL 证书", self.verify)
+        self.ca = QLineEdit(self.settings.ca_path)
+        form.addRow("公司 CA PEM 证书", self.ca)
+        ca_button = QPushButton("选择 CA 证书")
+        ca_button.clicked.connect(self.select_ca)
+        form.addRow(ca_button)
         form.addRow("自动同步", self.auto)
         form.addRow("历史保留（天）", self.retention)
         save = QPushButton("保存配置")
@@ -84,10 +89,16 @@ class Window(QWidget):
         if path:
             self.directory.setText(path)
 
+    def select_ca(self):
+        path, _ = QFileDialog.getOpenFileName(self, "选择 CA 证书", self.ca.text(), "Certificates (*.pem *.crt *.cer);;All files (*)")
+        if path:
+            self.ca.setText(path)
+
     def save(self):
         try:
             self.settings = Settings(self.directory.text().strip(), self.url.text().strip(),
-                self.interval.value(), self.verify.isChecked(), self.auto.isChecked(), self.retention.value())
+                self.interval.value(), self.verify.isChecked(), self.auto.isChecked(), self.retention.value(), self.ca.text().strip())
+            self.settings.tls_verify()
             self.settings.save()
             self.schedule()
             return True
@@ -117,7 +128,7 @@ class Window(QWidget):
         settings = self.settings
         def work():
             try:
-                result = sync(settings.directory, settings.url, settings.verify, self.events.log.emit, self.cancel.is_set)
+                result = sync(settings.directory, settings.url, settings.tls_verify(), self.events.log.emit, self.cancel.is_set)
                 cutoff = datetime.now().timestamp()-settings.retention_days*86400
                 for path in (Path(settings.directory)/"history").glob("*.nav"):
                     if path.is_file() and path.stat().st_mtime < cutoff:
