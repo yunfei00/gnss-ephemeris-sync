@@ -1,0 +1,34 @@
+from dataclasses import dataclass, asdict
+from pathlib import Path
+import json
+import os
+import tempfile
+
+CONFIG = Path(os.environ.get("APPDATA", str(Path.home()/".config"))) / "gnss-ephemeris-sync" / "config.json"
+
+@dataclass
+class Settings:
+    directory: str = str(Path.home() / "GNSS" / "Ephemeris")
+    url: str = ""
+    interval: int = 30
+    verify: bool = True
+    automatic: bool = True
+    retention_days: int = 7
+
+    @classmethod
+    def load(cls):
+        if not CONFIG.exists():
+            return cls()
+        return cls(**json.loads(CONFIG.read_text(encoding="utf-8")))
+
+    def save(self):
+        if not 5 <= self.interval <= 1440 or not 1 <= self.retention_days <= 365:
+            raise ValueError("Invalid interval or retention")
+        CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=CONFIG.parent, delete=False) as f:
+            json.dump(asdict(self), f, ensure_ascii=False, indent=2)
+            name = f.name
+        try:
+            Path(name).replace(CONFIG)
+        finally:
+            Path(name).unlink(missing_ok=True)
