@@ -2,6 +2,23 @@ from urllib.parse import urlsplit, urljoin
 
 import requests
 import threading
+import truststore
+import ssl
+from requests.adapters import HTTPAdapter
+
+class SystemCAAdapter(HTTPAdapter):
+    def __init__(self):
+        self.context = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        super().__init__()
+
+    def init_poolmanager(self, *args, **kwargs):
+        kwargs['ssl_context'] = self.context
+        return super().init_poolmanager(*args, **kwargs)
+
+    def proxy_manager_for(self, proxy, **kwargs):
+        kwargs['ssl_context'] = self.context
+        return super().proxy_manager_for(proxy, **kwargs)
+
 
 
 def origin(url):
@@ -20,6 +37,8 @@ class TLSClient:
     def _session(self):
         if not hasattr(self._local, 'session'):
             self._local.session = requests.Session()
+            if self.verify is True:
+                self._local.session.mount('https://', SystemCAAdapter())
             with self._lock:
                 self._sessions.append(self._local.session)
         return self._local.session
