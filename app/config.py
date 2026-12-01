@@ -14,6 +14,14 @@ class Settings:
     verify: bool = True
     automatic: bool = True
     retention_days: int = 7
+    ca_path: str = ""
+
+    def tls_verify(self):
+        if not self.verify:
+            return False
+        if self.ca_path and not Path(self.ca_path).is_file():
+            raise ValueError("CA certificate file does not exist")
+        return self.ca_path or True
 
     @classmethod
     def load(cls):
