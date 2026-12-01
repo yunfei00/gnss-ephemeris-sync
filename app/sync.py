@@ -39,10 +39,11 @@ def _sync_file(root, url, verify=True, log=print, cancel=lambda: False):
             _, parsed = parse(data)
             now = datetime.now(timezone.utc)
             fresh = valid_records(parsed, now)
+            raw_data = data
             data = export_gps(data)
             records = inspect_nav(data)
             if len(fresh) < 8:
-                raise ValueError("Fewer than eight recent healthy GPS records")
+                raise ValueError(f"有效 GPS 星历不足: {len(fresh)}/8; 总记录={len(parsed)}; 最新 TOC={max(r['toc'] for r in parsed).isoformat()}; 当前 UTC={now.isoformat()}")
             latest = root / "latest"
             latest.mkdir(exist_ok=True)
             target = latest / "latest_gps.nav"
@@ -60,6 +61,7 @@ def _sync_file(root, url, verify=True, log=print, cancel=lambda: False):
             history = root / "history"
             history.mkdir(exist_ok=True)
             (history / (now.strftime("%Y%m%dT%H%M%SZ") + "-" + digest[:12] + ".nav")).write_bytes(data)
+            (history / (now.strftime("%Y%m%dT%H%M%SZ") + "-" + digest[:12] + ".raw")).write_bytes(raw_data)
             staged.replace(target)
             meta = {"source":url,"sha256":digest,"synced_at":now.isoformat(),"recent_healthy_gps":len(fresh),"latest_toc":max(records.values()).isoformat()}
             staged = Path(tmp)/"manifest.json"
@@ -82,6 +84,6 @@ def sync(root, url, verify=True, log=print, cancel=lambda: False):
         try:
             return _sync_file(root, candidate, verify, log, cancel)
         except Exception as exc:
-            errors.append(str(exc))
-            log(str(exc))
+            errors.append(f"{candidate}: {type(exc).__name__}: {exc}")
+            log(errors[-1])
     raise RuntimeError("; ".join(errors))
