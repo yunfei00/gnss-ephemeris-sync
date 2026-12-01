@@ -59,9 +59,12 @@ def _sync_file(root, url, verify=True, log=print, cancel=lambda: False):
             data = (Path(tmp)/"source").read_bytes()
             if data.startswith(b"\x1f\x8b"):
                 data = gzip.decompress(data)
-            records = inspect_nav(data)
+            from app.rinex import parse, valid_records, export_gps
+            _, parsed = parse(data)
             now = datetime.now(timezone.utc)
-            fresh = {p:t for p,t in records.items() if -120 <= (now-t).total_seconds() <= 14400}
+            fresh = valid_records(parsed, now)
+            data = export_gps(data)
+            records = inspect_nav(data)
             if len(fresh) < 8:
                 raise ValueError("Fewer than eight recent healthy GPS records")
             latest = root / "latest"
