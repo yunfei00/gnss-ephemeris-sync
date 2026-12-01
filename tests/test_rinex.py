@@ -26,3 +26,12 @@ def test_unhealthy():
     _,records = parse(data)
     records[0]["health"] = 1
     assert not valid_records(records,t)
+
+
+def test_mixed_glonass_and_sbas_boundaries():
+    data,t = sample()
+    lines = data.decode().splitlines()
+    for count in (4,5):
+        mixed = lines[:2]+["R01 2026 12 01 12 00 00"]+["    0"]*(count-1)+["S01 2026 12 01 12 00 00"]+["    0"]*3+lines[2:]
+        _, records = parse(("\n".join(mixed)+"\n").encode())
+        assert [r["prn"] for r in records] == [1]
