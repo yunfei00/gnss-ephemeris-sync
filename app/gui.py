@@ -51,6 +51,10 @@ class Window(QWidget):
         ca_button = QPushButton("选择 CA 证书")
         ca_button.clicked.connect(self.select_ca)
         form.addRow(ca_button)
+        self.verify.toggled.connect(self.ca.setEnabled)
+        self.verify.toggled.connect(ca_button.setEnabled)
+        self.ca.setEnabled(self.verify.isChecked())
+        ca_button.setEnabled(self.verify.isChecked())
         form.addRow("自动同步", self.auto)
         form.addRow("历史保留（天）", self.retention)
         save = QPushButton("保存配置")
@@ -62,6 +66,9 @@ class Window(QWidget):
         stop = QPushButton("取消当前同步")
         stop.clicked.connect(self.cancel.set)
         form.addRow(stop)
+        exit_button = QPushButton("退出程序")
+        exit_button.clicked.connect(self.quit)
+        form.addRow(exit_button)
         self.status = QLabel("就绪")
         form.addRow(self.status)
         self.logs = QPlainTextEdit()
@@ -131,15 +138,18 @@ class Window(QWidget):
         settings = self.settings
         def work():
             try:
+                self.events.log.emit("SSL: "+("跳过证书验证" if not settings.verify else "自定义 CA" if settings.ca_path else "系统及默认 CA"))
                 result = sync(settings.directory, settings.url, settings.tls_verify(), self.events.log.emit, self.cancel.is_set)
                 cutoff = datetime.now().timestamp()-settings.retention_days*86400
                 for path in (Path(settings.directory)/"history").glob("*.nav"):
                     if path.is_file() and path.stat().st_mtime < cutoff:
                         path.unlink()
-                self.events.done.emit(True,result)
+                if not self.quitting:
+                    self.events.done.emit(True,result)
             except Exception as exc:
-                self.events.done.emit(False,str(exc))
-        self.worker = threading.Thread(target=work, daemon=False)
+                if not self.quitting:
+                    self.events.done.emit(False,str(exc))
+        self.worker = threading.Thread(target=work, daemon=True)
         self.worker.start()
 
     def finished(self, ok, message):
@@ -156,8 +166,9 @@ class Window(QWidget):
         self.quitting = True
         self.timer.stop()
         self.cancel.set()
-        if self.worker is None:
-            QApplication.instance().quit()
+        self.tray.hide()
+        self.hide()
+        QApplication.instance().quit()
 
     def closeEvent(self,event):
         event.ignore()
