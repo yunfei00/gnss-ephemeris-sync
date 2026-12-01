@@ -10,37 +10,13 @@ from app.models import DownloadTask
 from app.tls import TLSClient
 
 def inspect_nav(data):
-    lines = data.decode("ascii").splitlines()
-    if not lines or "RINEX VERSION / TYPE" not in lines[0] or lines[0][20:21] != "N":
-        raise ValueError("Not a RINEX navigation file")
-    version = float(lines[0][:9])
-    if not 2 <= version < 4:
-        raise ValueError("Only RINEX 2/3 supported")
-    end = next(i for i, line in enumerate(lines) if "END OF HEADER" in line)
+    from app.rinex import parse
+    _, parsed = parse(data)
     records = {}
-    i = end + 1
-    while i < len(lines):
-        line = lines[i]
-        if not line.strip():
-            i += 1
-            continue
-        gps = version < 3 or line.startswith("G")
-        count = 4 if version >= 3 and line[0] in "RS" else 8
-        block = lines[i:i+count]
-        if len(block) != count:
-            raise ValueError("Truncated navigation record")
-        i += count
-        if not gps:
-            continue
-        fields = line[:23 if version >= 3 else 22].split()
-        prn = int(fields[0].lstrip("G"))
-        year, month, day, hour, minute = map(int, fields[1:6])
-        if year < 100:
-            year += 1900 if year >= 80 else 2000
-        epoch = datetime(year, month, day, hour, minute, tzinfo=timezone.utc)
-        health = float(block[6][42 if version >= 3 else 41:61 if version >= 3 else 60].replace("D", "E"))
-        if health == 0:
-            records[prn] = max(epoch, records.get(prn, epoch))
+    for r in parsed:
+        if r["health"] == 0:
+            p, t = r["prn"], r["toc"]
+            records[p] = max(t, records.get(p,t))
     if not records:
         raise ValueError("No healthy GPS records")
     return records
