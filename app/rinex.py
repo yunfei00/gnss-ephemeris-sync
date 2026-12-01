@@ -45,7 +45,7 @@ def parse(data):
         clock=values(line,start,3)
         rows=[values(s,indent,4) for s in block[1:]]
         toe,week,health,fit=rows[2][0],rows[4][2],rows[5][1],rows[6][1]
-        required=clock+[v for row in rows[:6] for v in row]
+        required=clock+[v for row in rows[:4] for v in row]+[rows[4][2],rows[5][1]]
         if any(v is None or not math.isfinite(v) for v in required):
             raise ValueError("Missing or nonfinite GPS field")
         if not 1<=prn<=32 or not 0<=toe<604800 or week<0 or week!=int(week):
