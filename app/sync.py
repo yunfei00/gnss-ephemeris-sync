@@ -45,7 +45,7 @@ def inspect_nav(data):
         raise ValueError("No healthy GPS records")
     return records
 
-def sync(root, url, verify=True, log=print, cancel=lambda: False):
+def _sync_file(root, url, verify=True, log=print, cancel=lambda: False):
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     with FileLock(str(root / ".sync.lock"), timeout=0):
@@ -87,3 +87,22 @@ def sync(root, url, verify=True, log=print, cancel=lambda: False):
             staged.write_text(json.dumps(meta, indent=2), encoding="utf-8")
             staged.replace(latest/"manifest.json")
             return "updated"
+
+
+def sync(root, url, verify=True, log=print, cancel=lambda: False):
+    from app.providers import discover
+    client = TLSClient(base_url=url, verify=verify)
+    try:
+        candidates = discover(url, client)
+    finally:
+        client.close()
+    errors = []
+    for candidate in candidates:
+        if cancel():
+            raise RuntimeError("Cancelled")
+        try:
+            return _sync_file(root, candidate, verify, log, cancel)
+        except Exception as exc:
+            errors.append(str(exc))
+            log(str(exc))
+    raise RuntimeError("; ".join(errors))
