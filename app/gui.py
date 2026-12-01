@@ -1,0 +1,160 @@
+from pathlib import Path
+from datetime import datetime, timedelta
+import threading
+from PySide6.QtCore import QTimer, QObject, Signal
+from PySide6.QtWidgets import (QApplication, QWidget, QFormLayout, QLineEdit,
+    QSpinBox, QCheckBox, QPushButton, QFileDialog, QPlainTextEdit, QLabel,
+    QSystemTrayIcon, QMenu, QStyle, QMessageBox)
+from app.config import Settings
+from app.sync import sync
+
+class Events(QObject):
+    log = Signal(str)
+    done = Signal(bool, str)
+
+class Window(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("GNSS 星历自动同步工具")
+        self.settings = Settings.load()
+        self.events = Events()
+        self.events.log.connect(self.append_log)
+        self.events.done.connect(self.finished)
+        self.cancel = threading.Event()
+        self.worker = None
+        self.quitting = False
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self.start)
+        form = QFormLayout(self)
+        self.url = QLineEdit(self.settings.url)
+        self.directory = QLineEdit(self.settings.directory)
+        self.interval = QSpinBox()
+        self.interval.setRange(5,1440)
+        self.interval.setValue(self.settings.interval)
+        self.verify = QCheckBox()
+        self.verify.setChecked(self.settings.verify)
+        self.auto = QCheckBox()
+        self.auto.setChecked(self.settings.automatic)
+        self.retention = QSpinBox()
+        self.retention.setRange(1,365)
+        self.retention.setValue(self.settings.retention_days)
+        form.addRow("星历文件 URL", self.url)
+        form.addRow("保存目录", self.directory)
+        browse = QPushButton("选择目录")
+        browse.clicked.connect(self.browse)
+        form.addRow(browse)
+        form.addRow("同步周期（分钟）", self.interval)
+        form.addRow("验证 SSL 证书", self.verify)
+        form.addRow("自动同步", self.auto)
+        form.addRow("历史保留（天）", self.retention)
+        save = QPushButton("保存配置")
+        save.clicked.connect(self.save)
+        form.addRow(save)
+        self.run_button = QPushButton("立即同步")
+        self.run_button.clicked.connect(self.start)
+        form.addRow(self.run_button)
+        stop = QPushButton("取消当前同步")
+        stop.clicked.connect(self.cancel.set)
+        form.addRow(stop)
+        self.status = QLabel("就绪")
+        form.addRow(self.status)
+        self.logs = QPlainTextEdit()
+        self.logs.setReadOnly(True)
+        self.logs.document().setMaximumBlockCount(1000)
+        form.addRow(self.logs)
+        self.tray = QSystemTrayIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon), self)
+        menu = QMenu(self)
+        menu.addAction("打开窗口", self.showNormal)
+        menu.addAction("立即同步", self.start)
+        menu.addAction("退出", self.quit)
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(lambda reason: self.showNormal() if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray.show()
+        self.resize(680,500)
+        if self.settings.automatic and self.settings.url:
+            QTimer.singleShot(0,self.start)
+
+    def append_log(self, message):
+        self.logs.appendPlainText(datetime.now().isoformat(timespec="seconds")+" "+message)
+
+    def browse(self):
+        path = QFileDialog.getExistingDirectory(self,"选择星历目录",self.directory.text())
+        if path:
+            self.directory.setText(path)
+
+    def save(self):
+        try:
+            self.settings = Settings(self.directory.text().strip(), self.url.text().strip(),
+                self.interval.value(), self.verify.isChecked(), self.auto.isChecked(), self.retention.value())
+            self.settings.save()
+            self.schedule()
+            return True
+        except Exception as exc:
+            QMessageBox.warning(self,"配置错误",str(exc))
+            return False
+
+    def schedule(self, retry=False):
+        self.timer.stop()
+        if self.settings.automatic and self.settings.url and not self.quitting:
+            minutes = min(5,self.settings.interval) if retry else self.settings.interval
+            self.timer.start(minutes*60000)
+            self.status.setText("下次同步："+(datetime.now()+timedelta(minutes=minutes)).isoformat(timespec="seconds"))
+
+    def start(self):
+        if self.worker is not None or self.quitting:
+            return
+        if not self.save():
+            return
+        if not self.settings.url or not self.settings.directory:
+            self.status.setText("请填写星历 URL 和目录")
+            return
+        self.timer.stop()
+        self.cancel.clear()
+        self.run_button.setEnabled(False)
+        self.status.setText("同步中")
+        settings = self.settings
+        def work():
+            try:
+                result = sync(settings.directory, settings.url, settings.verify, self.events.log.emit, self.cancel.is_set)
+                cutoff = datetime.now().timestamp()-settings.retention_days*86400
+                for path in (Path(settings.directory)/"history").glob("*.nav"):
+                    if path.is_file() and path.stat().st_mtime < cutoff:
+                        path.unlink()
+                self.events.done.emit(True,result)
+            except Exception as exc:
+                self.events.done.emit(False,str(exc))
+        self.worker = threading.Thread(target=work, daemon=False)
+        self.worker.start()
+
+    def finished(self, ok, message):
+        self.worker = None
+        self.run_button.setEnabled(True)
+        self.append_log(message)
+        self.status.setText(message)
+        if self.quitting:
+            QApplication.instance().quit()
+        else:
+            self.schedule(not ok and not self.cancel.is_set())
+
+    def quit(self):
+        self.quitting = True
+        self.timer.stop()
+        self.cancel.set()
+        if self.worker is None:
+            QApplication.instance().quit()
+
+    def closeEvent(self,event):
+        event.ignore()
+        if self.tray.isVisible():
+            self.hide()
+        else:
+            self.quit()
+
+def run_gui():
+    app = QApplication([])
+    app.setQuitOnLastWindowClosed(False)
+    window = Window()
+    window.show()
+    return app.exec()
