@@ -1,6 +1,7 @@
 """GPS LNAV validation and GPS-only RINEX 2.11 export."""
 from datetime import datetime, timedelta, timezone
 import math
+import re
 
 GPS_EPOCH = datetime(1980,1,6,tzinfo=timezone.utc)
 
@@ -21,10 +22,19 @@ def parse(data):
         if not line.strip():
             i += 1
             continue
-        n = 4 if version >= 3 and line[0] in "RS" else 8
+        if version >= 3:
+            if not re.match(r"^[A-Z]\d{2}\s+\d{4}\s", line):
+                raise ValueError(f"Invalid navigation record header at line {i+1}")
+            if not line.startswith("G"):
+                # Skip non-GPS records by their actual boundaries, not assumed lengths.
+                i += 1
+                while i < len(lines) and not re.match(r"^[A-Z]\d{2}\s+\d{4}\s", lines[i]):
+                    i += 1
+                continue
+        n = 8
         block = lines[i:i+n]
         i += n
-        if len(block)!=n:
+        if len(block)!=n or (version >= 3 and any(re.match(r"^[A-Z]\d{2}\s+\d{4}\s", s) for s in block[1:])):
             raise ValueError("Truncated record")
         if version >= 3 and not line.startswith("G"):
             continue
