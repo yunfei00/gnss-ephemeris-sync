@@ -15,6 +15,11 @@ class Settings:
     automatic: bool = True
     retention_days: int = 7
     ca_path: str = ""
+    proxy_mode: str = "auto"
+    proxy_url: str = ""
+    allow_direct: bool = False
+    proxy_auth: str = "auto"
+    proxy_user: str = ""
 
     def tls_verify(self):
         if not self.verify:
