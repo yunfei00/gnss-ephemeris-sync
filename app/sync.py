@@ -54,9 +54,26 @@ def process_bytes(root, raw, name, source, log=print, cancel=lambda: False):
     root = Path(root)
     now = datetime.now(timezone.utc)
     raw_digest = hashlib.sha256(raw).hexdigest()
-    archive = root / "raw" / raw_digest / name
-    if not archive.exists():
+    match = re.search(r"/BRDC/(\d{4})/(\d{3})/", urlsplit(source).path)
+    if match:
+        year, day = match.groups()
+    else:
+        year, day = now.strftime("%Y"), now.strftime("%j")
+    archive = root / "raw" / year / day / name
+    if archive.exists():
+        previous = archive.read_bytes()
+        previous_digest = hashlib.sha256(previous).hexdigest()
+        if previous_digest != raw_digest:
+            version = archive.parent / ".versions" / previous_digest / name
+            if not version.exists():
+                atomic_write(version, previous)
+            atomic_write(archive, raw)
+    else:
         atomic_write(archive, raw)
+    # Keep an immutable copy for manifests even when the mirrored name changes.
+    immutable = archive.parent / ".versions" / raw_digest / name
+    if not immutable.exists():
+        atomic_write(immutable, raw)
     log(f"原始文件: {archive}")
     try:
         data = gzip.decompress(raw) if raw.startswith(b"\x1f\x8b") else raw
@@ -66,7 +83,7 @@ def process_bytes(root, raw, name, source, log=print, cancel=lambda: False):
         records = inspect_nav(data)
         epoch = max(records.values())
         filename = f"brdc{epoch:%j}0.{epoch:%y}n"
-        processed = root / "processed" / raw_digest / filename
+        processed = root / "processed" / year / day / raw_digest / filename
         atomic_write(processed, data)
         log(f"转换文件: {processed}")
         if len(fresh) < 8:
@@ -80,10 +97,10 @@ def process_bytes(root, raw, name, source, log=print, cancel=lambda: False):
             raise RuntimeError("Cancelled")
         atomic_write(latest / filename, data)
         atomic_write(target, data)
-        atomic_write(latest / "manifest.json", json.dumps({"source":source,"raw_path":str(archive.relative_to(root)),"processed_path":str(processed.relative_to(root)),"raw_sha256":raw_digest,"sha256":digest,"synced_at":now.isoformat(),"recent_healthy_gps":len(fresh),"latest_toc":epoch.isoformat(),"rinex_filename":filename}, indent=2).encode())
+        atomic_write(latest / "manifest.json", json.dumps({"source":source,"raw_path":str(immutable.relative_to(root)),"raw_mirror_path":str(archive.relative_to(root)),"processed_path":str(processed.relative_to(root)),"raw_sha256":raw_digest,"sha256":digest,"synced_at":now.isoformat(),"recent_healthy_gps":len(fresh),"latest_toc":epoch.isoformat(),"rinex_filename":filename}, indent=2).encode())
         return "updated"
     except Exception as exc:
-        atomic_write(archive.parent / (name+".error.txt"), str(exc).encode("utf-8"))
+        atomic_write(immutable.parent / (name+".error.txt"), str(exc).encode("utf-8"))
         raise
 
 def reprocess(root, path, log=print):
