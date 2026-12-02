@@ -91,33 +91,7 @@ manifest 包含 source、raw_path、processed_path、raw_sha256、sha256、synce
 
 注意：当前历史保留设置并未完整覆盖 raw、processed、latest 目录的自动清理，请定期检查磁盘空间。
 
-## 5. 公司实验室网络共享部署
-
-当测试主控电脑没有外网权限时，推荐使用公司批准的 SMB 共享方式：
-
-```text
-BKG → A 电脑（有外网权限，定时同步）
-             ↓
-       latest 只读共享
-             ↓
-       B 电脑（GSS7000 测试主控）
-```
-
-A 电脑：
-
-1. 保存目录设为 `D:\GNSS\Ephemeris`，启用自动同步。
-2. 将 `D:\GNSS\Ephemeris\latest` 共享为 `GNSS_Ephemeris`。
-3. 为 B 电脑的授权账号设置共享及 NTFS 只读权限。
-
-B 电脑：
-
-```cmd
-net use Z: \\A电脑IP\GNSS_Ephemeris /persistent:yes
-```
-
-将 A电脑IP 替换为实际地址，也可直接访问 UNC 路径。测试开始前复制星历到本地，核对哈希、时效及有效 GPS 卫星数，再由主控加载到 GSS7000；共享不可达或星历过期时停止测试。仪表控制及场景加载不属于本工具功能，需由测试主控实现。
-
-## 6. 命令行与源码开发
+## 5. 命令行与源码开发
 
 需要 Git、uv、Python 3.11。Windows 为主要部署平台，Ubuntu 用于跨平台 CI 测试。
 
@@ -138,7 +112,7 @@ uv run python main.py --reprocess "D:\GNSS\source.rnx.gz" --directory "D:\GNSS\E
 
 配置默认保存在 Windows 的 `%APPDATA%\gnss-ephemeris-sync\config.json`，其他环境回退至用户目录下的 .config。CLI 单次同步使用已保存的网络设置。
 
-## 7. 项目结构
+## 6. 项目结构
 
 | 文件 | 职责 |
 | --- | --- |
@@ -155,7 +129,7 @@ uv run python main.py --reprocess "D:\GNSS\source.rnx.gz" --directory "D:\GNSS\E
 | tests/ | 自动化测试 |
 | .github/workflows/ | CI 与 Tag 发布 |
 
-## 8. 测试、打包与发布
+## 7. 测试、打包与发布
 
 ```bash
 uv sync
@@ -174,7 +148,7 @@ git push origin v0.2.0
 
 以上为版本命名示例，已存在的 Tag 不应重复创建或覆盖。release.yml 在 v* Tag 推送时触发，校验项目版本、运行测试、打包 EXE/ZIP，并上传 GitHub Release。产物文件名包含 Tag 版本。
 
-## 9. 常见问题
+## 8. 常见问题
 
 | 问题 | 排查方法 |
 | --- | --- |
@@ -188,11 +162,11 @@ git push origin v0.2.0
 | B 电脑不能访问外网 | 使用经授权的 A 电脑同步及只读网络共享 |
 | EXE 未出现在 Release | 查看 Actions 中的打包及上传日志 |
 
-## 10. 版本记录
+## 9. 版本记录
 
 - **v0.2.0**：新增代理管理、Windows 原生网络传输、Basic/NTLM 认证路径、代理配置及凭据存储。
 - **v0.1.0**：初始版本，提供广播星历自动同步、GPS 转换、有效性校验、桌面界面及文件管理。
 
-## 11. 使用边界
+## 10. 使用边界
 
 本工具用于实验室星历准备，不替代仪表厂商的格式兼容性验证或正式 GNSS 测试规范。当前时效判断采用保守的两小时窗口，GPS/UTC 转换使用固定 18 秒偏移；未来闰秒变化需要更新。实际仪表导入及企业代理认证需在目标环境验证。
