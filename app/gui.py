@@ -7,7 +7,7 @@ from PySide6.QtCore import QTimer, QObject, Signal, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication, QWidget, QFormLayout, QLineEdit,
     QSpinBox, QCheckBox, QPushButton, QFileDialog, QPlainTextEdit, QLabel,
-    QSystemTrayIcon, QMenu, QStyle, QMessageBox, QHBoxLayout, QVBoxLayout, QStackedWidget, QFrame, QGridLayout, QButtonGroup, QProgressBar, QScrollArea)
+    QSystemTrayIcon, QMenu, QStyle, QMessageBox, QHBoxLayout, QVBoxLayout, QStackedWidget, QFrame, QGridLayout, QButtonGroup, QProgressBar, QScrollArea, QComboBox)
 from app.config import Settings
 from app.sync import sync
 
@@ -152,6 +152,31 @@ class Window(QWidget):
         form.setSpacing(14)
         settings_page.addWidget(panel)
         settings_page.addStretch()
+        network_page = page("网络与代理", "独立代理配置 · 不修改系统设置")
+        network = QFormLayout()
+        network_page.addLayout(network)
+        self.proxy_mode = QComboBox()
+        for label, value in [("自动检测","auto"),("自定义代理","custom"),("Windows 系统代理","system"),("环境变量代理","env"),("直接连接","direct")]:
+            self.proxy_mode.addItem(label,value)
+        self.proxy_mode.setCurrentIndex(max(0,self.proxy_mode.findData(self.settings.proxy_mode)))
+        self.proxy_url = QLineEdit(self.settings.proxy_url)
+        self.proxy_url.setPlaceholderText("http://host:8080")
+        self.proxy_auth = QComboBox()
+        for label,value in [("自动（Windows 集成认证）","auto"),("NTLM（当前用户）","ntlm"),("Basic（自定义代理）","basic")]:
+            self.proxy_auth.addItem(label,value)
+        self.proxy_auth.setCurrentIndex(max(0,self.proxy_auth.findData(self.settings.proxy_auth)))
+        self.proxy_user = QLineEdit(self.settings.proxy_user)
+        self.proxy_password = QLineEdit()
+        self.proxy_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.proxy_password.setPlaceholderText("留空保留已保存凭据")
+        self.allow_direct = QCheckBox("允许自动模式尝试直接连接")
+        self.allow_direct.setChecked(self.settings.allow_direct)
+        for label,widget in [("代理模式",self.proxy_mode),("自定义地址",self.proxy_url),("认证方式",self.proxy_auth),("用户名",self.proxy_user),("密码",self.proxy_password),("",self.allow_direct)]:
+            network.addRow(label,widget)
+        proxy_save = QPushButton("保存代理配置")
+        proxy_save.clicked.connect(self.save)
+        network.addRow(proxy_save)
+        network_page.addStretch()
         nav.addStretch()
         exit_button = QPushButton("退出程序")
         exit_button.clicked.connect(self.quit)
@@ -262,7 +287,15 @@ class Window(QWidget):
     def save(self):
         try:
             self.settings = Settings(self.directory.text().strip(), self.url.text().strip(),
-                self.interval.value(), self.verify.isChecked(), self.auto.isChecked(), self.retention.value(), self.ca.text().strip())
+                self.interval.value(), self.verify.isChecked(), self.auto.isChecked(), self.retention.value(), self.ca.text().strip(), self.proxy_mode.currentData(), self.proxy_url.text().strip(), self.allow_direct.isChecked(), self.proxy_auth.currentData(), self.proxy_user.text().strip())
+            from app.proxy import normalize
+            self.settings.proxy_url = normalize(self.settings.proxy_url)
+            if self.proxy_password.text():
+                if not self.settings.proxy_url or not self.settings.proxy_user:
+                    raise ValueError("请填写自定义代理地址和用户名")
+                import keyring
+                keyring.set_password("gnss-ephemeris-sync:"+self.settings.proxy_url, self.settings.proxy_user, self.proxy_password.text())
+                self.proxy_password.clear()
             self.settings.tls_verify()
             self.settings.save()
             self.schedule()
@@ -301,7 +334,7 @@ class Window(QWidget):
         def work():
             try:
                 log("SSL: "+("跳过证书验证" if not settings.verify else "自定义 CA" if settings.ca_path else "系统及默认 CA"))
-                result = sync(settings.directory, settings.url, settings.tls_verify(), log, cancel.is_set)
+                result = sync(settings.directory, settings.url, settings.tls_verify(), log, cancel.is_set, settings=settings)
                 cutoff = datetime.now().timestamp()-settings.retention_days*86400
                 for path in (Path(settings.directory)/"history").glob("*.nav"):
                     if path.is_file() and path.stat().st_mtime < cutoff:
