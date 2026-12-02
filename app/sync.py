@@ -4,6 +4,9 @@ import gzip
 import hashlib
 import json
 import tempfile
+import re
+from urllib.parse import urlsplit
+from urllib.parse import unquote
 from filelock import FileLock
 from app.downloader import FileDownloader
 from app.models import DownloadTask
@@ -32,42 +35,61 @@ def _sync_file(root, url, verify=True, log=print, cancel=lambda: False):
                 FileDownloader(client=client).download(task, Path(tmp), cancel, lambda *a: None, lambda *a: None, lambda *a: None, log)
             finally:
                 client.close()
-            data = (Path(tmp)/"source").read_bytes()
-            if data.startswith(b"\x1f\x8b"):
-                data = gzip.decompress(data)
-            from app.rinex import parse, valid_records, export_gps
-            _, parsed = parse(data)
-            now = datetime.now(timezone.utc)
-            fresh = valid_records(parsed, now)
-            raw_data = data
-            data = export_gps(data)
-            records = inspect_nav(data)
-            if len(fresh) < 8:
-                raise ValueError(f"有效 GPS 星历不足: {len(fresh)}/8; 总记录={len(parsed)}; 最新 TOC={max(r['toc'] for r in parsed).isoformat()}; 当前 UTC={now.isoformat()}")
-            latest = root / "latest"
-            latest.mkdir(exist_ok=True)
-            target = latest / "latest_gps.nav"
-            digest = hashlib.sha256(data).hexdigest()
-            if target.exists():
-                old = target.read_bytes()
-                if hashlib.sha256(old).hexdigest() == digest:
-                    return "unchanged"
-                if max(inspect_nav(old).values()) > max(records.values()):
-                    raise ValueError("Navigation epoch regression")
-            if cancel():
-                raise RuntimeError("Cancelled")
-            staged = Path(tmp)/"validated.nav"
-            staged.write_bytes(data)
-            history = root / "history"
-            history.mkdir(exist_ok=True)
-            (history / (now.strftime("%Y%m%dT%H%M%SZ") + "-" + digest[:12] + ".nav")).write_bytes(data)
-            (history / (now.strftime("%Y%m%dT%H%M%SZ") + "-" + digest[:12] + ".raw")).write_bytes(raw_data)
-            staged.replace(target)
-            meta = {"source":url,"sha256":digest,"synced_at":now.isoformat(),"recent_healthy_gps":len(fresh),"latest_toc":max(records.values()).isoformat()}
-            staged = Path(tmp)/"manifest.json"
-            staged.write_text(json.dumps(meta, indent=2), encoding="utf-8")
-            staged.replace(latest/"manifest.json")
-            return "updated"
+            raw = (Path(tmp)/"source").read_bytes()
+            name = re.sub(r"[^A-Za-z0-9._-]", "_", unquote(urlsplit(url).path.rsplit("/",1)[-1])) or "source"
+            return process_bytes(root, raw, name, url, log, cancel)
+
+def atomic_write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        staged = Path(f.name)
+        f.write(data)
+    try:
+        staged.replace(path)
+    finally:
+        staged.unlink(missing_ok=True)
+
+def process_bytes(root, raw, name, source, log=print, cancel=lambda: False):
+    from app.rinex import parse, valid_records, export_gps
+    root = Path(root)
+    now = datetime.now(timezone.utc)
+    raw_digest = hashlib.sha256(raw).hexdigest()
+    archive = root / "raw" / raw_digest / name
+    if not archive.exists():
+        atomic_write(archive, raw)
+    log(f"原始文件: {archive}")
+    try:
+        data = gzip.decompress(raw) if raw.startswith(b"\x1f\x8b") else raw
+        _, parsed = parse(data)
+        fresh = valid_records(parsed, now)
+        data = export_gps(data)
+        records = inspect_nav(data)
+        epoch = max(records.values())
+        filename = f"brdc{epoch:%j}0.{epoch:%y}n"
+        processed = root / "processed" / raw_digest / filename
+        atomic_write(processed, data)
+        log(f"转换文件: {processed}")
+        if len(fresh) < 8:
+            raise ValueError(f"有效 GPS 星历不足: {len(fresh)}/8")
+        latest = root / "latest"
+        target = latest / "latest_gps.nav"
+        digest = hashlib.sha256(data).hexdigest()
+        if target.exists() and max(inspect_nav(target.read_bytes()).values()) > epoch:
+            raise ValueError("Navigation epoch regression")
+        if cancel():
+            raise RuntimeError("Cancelled")
+        atomic_write(latest / filename, data)
+        atomic_write(target, data)
+        atomic_write(latest / "manifest.json", json.dumps({"source":source,"raw_path":str(archive.relative_to(root)),"processed_path":str(processed.relative_to(root)),"raw_sha256":raw_digest,"sha256":digest,"synced_at":now.isoformat(),"recent_healthy_gps":len(fresh),"latest_toc":epoch.isoformat(),"rinex_filename":filename}, indent=2).encode())
+        return "updated"
+    except Exception as exc:
+        atomic_write(archive.parent / (name+".error.txt"), str(exc).encode("utf-8"))
+        raise
+
+def reprocess(root, path, log=print):
+    root, path = Path(root), Path(path)
+    with FileLock(str(root / ".sync.lock"), timeout=0):
+        return process_bytes(root, path.read_bytes(), path.name, str(path), log)
 
 
 def sync(root, url, verify=True, log=print, cancel=lambda: False):
