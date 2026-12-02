@@ -24,17 +24,19 @@ def inspect_nav(data):
         raise ValueError("No healthy GPS records")
     return records
 
-def _sync_file(root, url, verify=True, log=print, cancel=lambda: False):
+def _sync_file(root, url, verify=True, log=print, cancel=lambda: False, client=None):
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     with FileLock(str(root / ".sync.lock"), timeout=0):
         with tempfile.TemporaryDirectory(dir=root) as tmp:
-            client = TLSClient(base_url=url, verify=verify)
+            owned = client is None
+            client = client or TLSClient(base_url=url, verify=verify)
             try:
                 task = DownloadTask(0, "source", url)
                 FileDownloader(client=client).download(task, Path(tmp), cancel, lambda *a: None, lambda *a: None, lambda *a: None, log)
             finally:
-                client.close()
+                if owned:
+                    client.close()
             raw = (Path(tmp)/"source").read_bytes()
             name = re.sub(r"[^A-Za-z0-9._-]", "_", unquote(urlsplit(url).path.rsplit("/",1)[-1])) or "source"
             return process_bytes(root, raw, name, url, log, cancel)
@@ -97,20 +99,22 @@ def reprocess(root, path, log=print):
         return process_bytes(root, path.read_bytes(), path.name, str(path), log)
 
 
-def sync(root, url, verify=True, log=print, cancel=lambda: False):
+def sync(root, url, verify=True, log=print, cancel=lambda: False, settings=None):
     from app.providers import discover
-    client = TLSClient(base_url=url, verify=verify)
+    client = TLSClient(base_url=url, verify=verify, settings=settings, log=log)
     try:
-        candidates = discover(url, client)
+        return _sync_candidates(root, discover(url, client), verify, log, cancel, client)
     finally:
         client.close()
+
+def _sync_candidates(root, candidates, verify, log, cancel, client):
     errors = []
     successes = []
     for candidate in candidates:
         if cancel():
             raise RuntimeError("Cancelled")
         try:
-            successes.append(_sync_file(root, candidate, verify, log, cancel))
+            successes.append(_sync_file(root, candidate, verify, log, cancel, client))
         except Exception as exc:
             errors.append(f"{candidate}: {type(exc).__name__}: {exc}")
             log(errors[-1])
