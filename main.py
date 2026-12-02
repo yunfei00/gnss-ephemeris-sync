@@ -5,9 +5,14 @@ from app.config import Settings
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true")
+    parser.add_argument("--reprocess")
     parser.add_argument("--url")
     parser.add_argument("--directory")
     args = parser.parse_args()
+    if args.reprocess:
+        from app.sync import reprocess
+        print(reprocess(args.directory or Settings.load().directory, args.reprocess))
+        return 0
     if not args.once and not args.url and not args.directory:
         from app.gui import run_gui
         return run_gui()
