@@ -2,10 +2,11 @@ from pathlib import Path
 from datetime import datetime, timedelta
 import threading
 import queue
-from PySide6.QtCore import QTimer, QObject, Signal
+from PySide6.QtCore import QTimer, QObject, Signal, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication, QWidget, QFormLayout, QLineEdit,
     QSpinBox, QCheckBox, QPushButton, QFileDialog, QPlainTextEdit, QLabel,
-    QSystemTrayIcon, QMenu, QStyle, QMessageBox)
+    QSystemTrayIcon, QMenu, QStyle, QMessageBox, QHBoxLayout)
 from app.config import Settings
 from app.sync import sync
 
@@ -42,10 +43,15 @@ class Window(QWidget):
         self.retention.setRange(1,365)
         self.retention.setValue(self.settings.retention_days)
         form.addRow("星历文件 URL", self.url)
-        form.addRow("保存目录", self.directory)
+        directory_row = QHBoxLayout()
+        directory_row.addWidget(self.directory, 1)
         browse = QPushButton("选择目录")
         browse.clicked.connect(self.browse)
-        form.addRow(browse)
+        directory_row.addWidget(browse)
+        open_dir = QPushButton("打开目录")
+        open_dir.clicked.connect(self.open_directory)
+        directory_row.addWidget(open_dir)
+        form.addRow("保存目录", directory_row)
         form.addRow("同步周期（分钟）", self.interval)
         form.addRow("验证 SSL 证书", self.verify)
         self.ca = QLineEdit(self.settings.ca_path)
@@ -99,6 +105,19 @@ class Window(QWidget):
 
     def append_log(self, message):
         self.logs.appendPlainText(datetime.now().isoformat(timespec="seconds")+" "+message)
+
+    def open_directory(self):
+        value = self.directory.text().strip()
+        if not value:
+            QMessageBox.warning(self, "提示", "请先设置保存目录")
+            return
+        try:
+            path = Path(value).expanduser().resolve()
+            path.mkdir(parents=True, exist_ok=True)
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+                raise RuntimeError("无法打开目录")
+        except (OSError, RuntimeError, ValueError) as exc:
+            QMessageBox.warning(self, "打开目录失败", str(exc))
 
     def browse(self):
         path = QFileDialog.getExistingDirectory(self,"选择星历目录",self.directory.text())
