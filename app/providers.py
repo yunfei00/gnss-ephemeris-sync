@@ -23,7 +23,7 @@ def discover(url, client, now=None):
                 if not target.startswith(directory):
                     continue
                 name = urlsplit(target).path.rsplit("/",1)[-1]
-                if re.fullmatch(r"brdc\d{3}0\.\d{2}n(?:\.gz)?",name,re.I) or re.fullmatch(r"BRDC[A-Z0-9]+_R_\d{11}_01D_[GM]N\.rnx(?:\.gz)?",name,re.I):
+                if re.fullmatch(r"[A-Z0-9_-]+\.\d{2}n(?:\.gz)?",name,re.I) or re.fullmatch(r"BRDC[A-Z0-9]+_[RSU]_\d{11}_\d{2}[DHM]_[GM]N\.rnx(?:\.gz)?",name,re.I):
                     candidates.append((offset,0 if re.search(r"\.\d{2}n|_GN\.",name,re.I) else 1,target))
     if not candidates:
         raise ValueError("No supported GPS navigation files found in BKG daily directories")
