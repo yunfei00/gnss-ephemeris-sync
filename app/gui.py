@@ -1,6 +1,7 @@
 from pathlib import Path
 from datetime import datetime, timedelta
 import threading
+import queue
 from PySide6.QtCore import QTimer, QObject, Signal
 from PySide6.QtWidgets import (QApplication, QWidget, QFormLayout, QLineEdit,
     QSpinBox, QCheckBox, QPushButton, QFileDialog, QPlainTextEdit, QLabel,
@@ -17,9 +18,10 @@ class Window(QWidget):
         super().__init__()
         self.setWindowTitle("GNSS 星历自动同步工具")
         self.settings = Settings.load()
-        self.events = Events()
-        self.events.log.connect(self.append_log)
-        self.events.done.connect(self.finished)
+        self.messages = queue.Queue()
+        self.poll = QTimer(self)
+        self.poll.timeout.connect(self.drain_messages)
+        self.poll.start(100)
         self.cancel = threading.Event()
         self.worker = None
         self.quitting = False
@@ -83,6 +85,10 @@ class Window(QWidget):
         menu.addAction("打开窗口", self.showNormal)
         menu.addAction("立即同步", self.start)
         menu.addAction("退出", self.quit)
+        minimize = QPushButton("最小化到托盘")
+        minimize.clicked.connect(self.hide)
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            form.addRow(minimize)
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(lambda reason: self.showNormal() if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
         if QSystemTrayIcon.isSystemTrayAvailable():
@@ -136,21 +142,36 @@ class Window(QWidget):
         self.run_button.setEnabled(False)
         self.status.setText("同步中")
         settings = self.settings
+        messages, cancel = self.messages, self.cancel
+        def log(message):
+            if not cancel.is_set():
+                messages.put(('log', str(message)))
         def work():
             try:
-                self.events.log.emit("SSL: "+("跳过证书验证" if not settings.verify else "自定义 CA" if settings.ca_path else "系统及默认 CA"))
-                result = sync(settings.directory, settings.url, settings.tls_verify(), self.events.log.emit, self.cancel.is_set)
+                log("SSL: "+("跳过证书验证" if not settings.verify else "自定义 CA" if settings.ca_path else "系统及默认 CA"))
+                result = sync(settings.directory, settings.url, settings.tls_verify(), log, cancel.is_set)
                 cutoff = datetime.now().timestamp()-settings.retention_days*86400
                 for path in (Path(settings.directory)/"history").glob("*.nav"):
                     if path.is_file() and path.stat().st_mtime < cutoff:
                         path.unlink()
-                if not self.quitting:
-                    self.events.done.emit(True,result)
+                messages.put(("done", True, result))
             except Exception as exc:
-                if not self.quitting:
-                    self.events.done.emit(False,str(exc))
+                messages.put(("done", False, str(exc)))
         self.worker = threading.Thread(target=work, daemon=True)
         self.worker.start()
+
+    def drain_messages(self):
+        if self.quitting:
+            return
+        for _ in range(200):
+            try:
+                item = self.messages.get_nowait()
+            except queue.Empty:
+                break
+            if item[0] == 'log':
+                self.append_log(item[1])
+            else:
+                self.finished(item[1], item[2])
 
     def finished(self, ok, message):
         self.worker = None
@@ -163,7 +184,10 @@ class Window(QWidget):
             self.schedule(not ok and not self.cancel.is_set())
 
     def quit(self):
+        if self.quitting:
+            return
         self.quitting = True
+        self.poll.stop()
         self.timer.stop()
         self.cancel.set()
         self.tray.hide()
@@ -171,15 +195,12 @@ class Window(QWidget):
         QApplication.instance().quit()
 
     def closeEvent(self,event):
-        event.ignore()
-        if self.tray.isVisible():
-            self.hide()
-        else:
-            self.quit()
+        event.accept()
+        self.quit()
 
 def run_gui():
     app = QApplication([])
-    app.setQuitOnLastWindowClosed(False)
+    app.setQuitOnLastWindowClosed(True)
     window = Window()
     window.show()
     return app.exec()
