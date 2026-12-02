@@ -1,5 +1,5 @@
 from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import threading
 import queue
 import json
@@ -10,6 +10,14 @@ from PySide6.QtWidgets import (QApplication, QWidget, QFormLayout, QLineEdit,
     QSystemTrayIcon, QMenu, QStyle, QMessageBox, QHBoxLayout, QVBoxLayout, QStackedWidget, QFrame, QGridLayout, QButtonGroup, QProgressBar, QScrollArea)
 from app.config import Settings
 from app.sync import sync
+
+BEIJING = timezone(timedelta(hours=8))
+
+def display_time(value):
+    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(BEIJING).strftime("%Y-%m-%d %H:%M:%S")
 
 STYLE = """
 QWidget { font-family: "Microsoft YaHei UI", "Segoe UI"; font-size: 14px; color: #24364b; }
@@ -90,7 +98,7 @@ class Window(QWidget):
             if index == 0:
                 button.setChecked(True)
             return layout
-        overview = page("运行总览","广播星历同步 · GPS 有效性 · 输出状态")
+        overview = page("运行总览","广播星历同步 · GPS 有效性 · 界面时间：北京时间 (UTC+8)")
         grid = QGridLayout()
         self.metrics = {}
         for i,(key,title) in enumerate([("gps","有效 GPS 卫星"),("last","最近成功同步"),("file","最新输出文件"),("next","下次自动同步")]):
@@ -136,7 +144,7 @@ class Window(QWidget):
             button.clicked.connect(lambda checked=False,p=folder:self.open_directory(p))
             files.addWidget(button)
         files.addStretch()
-        logs_page = page("运行日志","查看同步过程与异常诊断")
+        logs_page = page("运行日志","查看同步过程与异常诊断 · 北京时间 (UTC+8)")
         settings_page = page("系统设置","数据源、存储位置与网络安全")
         panel = QFrame()
         panel.setObjectName("card")
@@ -214,7 +222,7 @@ class Window(QWidget):
             QTimer.singleShot(0,self.start)
 
     def append_log(self, message):
-        line = datetime.now().isoformat(timespec="seconds")+" "+message
+        line = datetime.now(BEIJING).strftime("%Y-%m-%d %H:%M:%S")+" "+message
         self.logs.appendPlainText(line)
         self.recent.appendPlainText(line)
 
@@ -222,7 +230,7 @@ class Window(QWidget):
         try:
             meta = json.loads((Path(self.directory.text())/'latest'/'manifest.json').read_text(encoding='utf-8'))
             self.metrics['gps'].setText(str(meta.get('recent_healthy_gps','—'))+' 颗（上次校验）')
-            self.metrics['last'].setText(str(meta.get('synced_at','—'))[:19].replace('T',' '))
+            self.metrics['last'].setText(display_time(meta['synced_at']) if meta.get('synced_at') else '—')
             self.metrics['file'].setText(meta.get('rinex_filename','latest_gps.nav'))
         except (OSError, ValueError):
             for key in ('gps','last','file'):
@@ -268,7 +276,7 @@ class Window(QWidget):
         if self.settings.automatic and self.settings.url and not self.quitting:
             minutes = min(5,self.settings.interval) if retry else self.settings.interval
             self.timer.start(minutes*60000)
-            self.metrics["next"].setText((datetime.now()+timedelta(minutes=minutes)).strftime("%m-%d %H:%M"))
+            self.metrics["next"].setText((datetime.now(BEIJING)+timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S"))
         else:
             self.metrics["next"].setText("未启用")
 
