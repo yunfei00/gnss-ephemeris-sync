@@ -20,7 +20,7 @@ def main():
     url = args.url or settings.url
     if not url:
         parser.error("Configure a navigation file URL first")
-    print(sync(args.directory or settings.directory, url, settings.tls_verify()))
+    print(sync(args.directory or settings.directory, url, settings.tls_verify(), settings=settings))
     return 0
 
 if __name__ == "__main__":
