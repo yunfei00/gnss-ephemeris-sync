@@ -1,0 +1,14 @@
+[project]
+name = "gnss-ephemeris-sync"
+version = "0.1.0"
+requires-python = ">=3.11,<3.12"
+dependencies = ["PySide6", "requests", "truststore>=0.10", "beautifulsoup4", "filelock"]
+
+[dependency-groups]
+dev = ["pytest", "pyinstaller"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
