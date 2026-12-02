@@ -60,20 +60,8 @@ def process_bytes(root, raw, name, source, log=print, cancel=lambda: False):
     else:
         year, day = now.strftime("%Y"), now.strftime("%j")
     archive = root / "raw" / year / day / name
-    if archive.exists():
-        previous = archive.read_bytes()
-        previous_digest = hashlib.sha256(previous).hexdigest()
-        if previous_digest != raw_digest:
-            version = archive.parent / ".versions" / previous_digest / name
-            if not version.exists():
-                atomic_write(version, previous)
-            atomic_write(archive, raw)
-    else:
+    if not archive.exists() or archive.read_bytes() != raw:
         atomic_write(archive, raw)
-    # Keep an immutable copy for manifests even when the mirrored name changes.
-    immutable = archive.parent / ".versions" / raw_digest / name
-    if not immutable.exists():
-        atomic_write(immutable, raw)
     log(f"原始文件: {archive}")
     try:
         data = gzip.decompress(raw) if raw.startswith(b"\x1f\x8b") else raw
@@ -83,7 +71,7 @@ def process_bytes(root, raw, name, source, log=print, cancel=lambda: False):
         records = inspect_nav(data)
         epoch = max(records.values())
         filename = f"brdc{epoch:%j}0.{epoch:%y}n"
-        processed = root / "processed" / year / day / raw_digest / filename
+        processed = root / "processed" / year / day / (re.sub(r"(?i)\.gz$", "", name) + ".gps." + epoch.strftime("%y") + "n")
         atomic_write(processed, data)
         log(f"转换文件: {processed}")
         if len(fresh) < 8:
@@ -92,15 +80,15 @@ def process_bytes(root, raw, name, source, log=print, cancel=lambda: False):
         target = latest / "latest_gps.nav"
         digest = hashlib.sha256(data).hexdigest()
         if target.exists() and max(inspect_nav(target.read_bytes()).values()) > epoch:
-            raise ValueError("Navigation epoch regression")
+            return "archived (older than latest)"
         if cancel():
             raise RuntimeError("Cancelled")
         atomic_write(latest / filename, data)
         atomic_write(target, data)
-        atomic_write(latest / "manifest.json", json.dumps({"source":source,"raw_path":str(immutable.relative_to(root)),"raw_mirror_path":str(archive.relative_to(root)),"processed_path":str(processed.relative_to(root)),"raw_sha256":raw_digest,"sha256":digest,"synced_at":now.isoformat(),"recent_healthy_gps":len(fresh),"latest_toc":epoch.isoformat(),"rinex_filename":filename}, indent=2).encode())
+        atomic_write(latest / "manifest.json", json.dumps({"source":source,"raw_path":str(archive.relative_to(root)),"raw_mirror_path":str(archive.relative_to(root)),"processed_path":str(processed.relative_to(root)),"raw_sha256":raw_digest,"sha256":digest,"synced_at":now.isoformat(),"recent_healthy_gps":len(fresh),"latest_toc":epoch.isoformat(),"rinex_filename":filename}, indent=2).encode())
         return "updated"
     except Exception as exc:
-        atomic_write(immutable.parent / (name+".error.txt"), str(exc).encode("utf-8"))
+        log(f"处理失败 {archive}: {exc}")
         raise
 
 def reprocess(root, path, log=print):
@@ -117,12 +105,15 @@ def sync(root, url, verify=True, log=print, cancel=lambda: False):
     finally:
         client.close()
     errors = []
+    successes = []
     for candidate in candidates:
         if cancel():
             raise RuntimeError("Cancelled")
         try:
-            return _sync_file(root, candidate, verify, log, cancel)
+            successes.append(_sync_file(root, candidate, verify, log, cancel))
         except Exception as exc:
             errors.append(f"{candidate}: {type(exc).__name__}: {exc}")
             log(errors[-1])
-    raise RuntimeError("; ".join(errors))
+    if errors:
+        raise RuntimeError(f"同步部分失败（成功 {len(successes)}/{len(candidates)}）: " + "; ".join(errors))
+    return f"同步完成：{len(successes)}/{len(candidates)} 个文件"
